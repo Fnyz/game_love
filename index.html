@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#ff4d6d">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>For Paula 💖</title>
+
+<!-- FONTS -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Oleo+Script:wght@400;700&display=swap" rel="stylesheet">
+<!-- STYLESHEET -->
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<!-- ===== STAGE 1: PUZZLE ===== -->
+<section id="stage1">
+    <h1>Hi Langga 🌙</h1>
+    <p>Fix this first… just like how you always fix me 🧩</p>
+    <div id="puzzle"></div>
+    <div class="guide" id="guide"></div>
+</section>
+
+<!-- ===== STAGE 2: MEMORY MATCH ===== -->
+<section id="stage2" class="hidden">
+    <h2>Match the thing you like. 💖</h2>
+    <div id="memory" class="memory-grid"></div>
+</section>
+
+<!-- ===== STAGE 3: CHOICE GAME ===== -->
+<section id="stage3" class="hidden">
+    <h2>Answer Honestly 😌</h2>
+    <p>You like Books right?</p>
+    <button onclick="wrong()">No 🙈</button>
+    <button onclick="correct()">Yes 💖</button>
+</section>
+
+<!-- ===== STAGE 4: BOOKS CATCH ===== -->
+<section id="stage4" class="hidden">
+    <h2>Catch 20 Books 📚</h2>
+    <p id="score">0 / 20</p>
+    <div id="bookArea"></div>
+</section>
+
+<!-- ===== STAGE 5: VALENTINE ===== -->
+<section id="stage5" class="hidden">
+    <h1>Paula Ysabelle Tacis 💕</h1>
+    <h2>Will you be my Valentine? 🌹</h2>
+    <div class="valentine-buttons" style="position:relative;height:120px;">
+        <button onclick="yes()">YES 💖</button>
+        <button id="noBtn">NO 🙈</button>
+    </div>
+</section>
+
+<!-- ===== POPUP ===== -->
+<div id="yesPopup" class="hidden">
+    <div class="popup-content">
+        <h2>💖 You just made me the happiest person alive, I love you langga! 💖</h2>
+        <button onclick="closePopup()">Close</button>
+    </div>
+</div>
+
+<!-- ===== AUDIO ===== -->
+<audio id="bgMusico" autoplay loop></audio>
+
+<script src="script.js"></script>
+</body>
+</html>
