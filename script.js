@@ -9,48 +9,131 @@ let index = 0;
 let maxVolume = 0.5;
 let fadeStep = 0.02;
 let fadeInterval = 50;
+let audioInitialized = false;
+let userHasInteracted = false; // Track if user has interacted
 
 /* Start muted */
 audio.volume = 0;
+audio.autoplay = true;
+audio.preload = "auto";
+audio.loop = false;
 
-/* Unlock audio on first click */
+/* Unlock audio on first interaction */
+function initializeAudio() {
+    if (audioInitialized) return;
+    
+    userHasInteracted = true;
+    
+    // Try to play immediately without fade
+    playSong(index).then(() => {
+        audioInitialized = true;
+        console.log("Audio initialized successfully");
+    }).catch(e => {
+        console.log("First play failed, will retry on next interaction:", e);
+        // Don't mark as initialized yet, allow retry on next click
+    });
+}
+
+// Listen for multiple types of user interactions - DON'T REMOVE AFTER FIRST CLICK
 document.addEventListener("click", () => {
-    playSong(index);
-}, { once: true });
+    if (!userHasInteracted) {
+        userHasInteracted = true;
+        initializeAudio();
+    } else if (audio.paused && !audioInitialized) {
+        // If user clicks again and audio isn't playing, try again
+        initializeAudio();
+    }
+});
+
+document.addEventListener("touchstart", () => {
+    if (!userHasInteracted) {
+        userHasInteracted = true;
+        initializeAudio();
+    } else if (audio.paused && !audioInitialized) {
+        initializeAudio();
+    }
+}, { passive: true });
+
+document.addEventListener("keydown", () => {
+    if (!userHasInteracted) {
+        userHasInteracted = true;
+        initializeAudio();
+    } else if (audio.paused && !audioInitialized) {
+        initializeAudio();
+    }
+});
+
+// Also try to autoplay when page loads (for browsers that allow it)
+document.addEventListener('DOMContentLoaded', () => {
+    audio.muted = true;
+    
+    audio.play().then(() => {
+        audio.muted = false;
+        audio.volume = maxVolume;
+        audioInitialized = true;
+        userHasInteracted = true; // Mark as interacted since it played
+        console.log("Auto-play succeeded on page load");
+    }).catch(e => {
+        audio.muted = false;
+        console.log("Auto-play blocked on page load, waiting for user interaction");
+    });
+});
 
 /* ===== PLAY SONG ===== */
 function playSong(i) {
-    index = i; // Update the current index
+    index = i;
     audio.src = audios[i];
-    audio.currentTime = 0; // Reset position to start
-    audio.play().catch(e => {});
-    fadeIn();
-    nextTriggered = false; // Reset when starting new song
+    audio.currentTime = 0;
+    
+    return audio.play().then(() => {
+        audio.volume = maxVolume;
+        nextTriggered = false;
+        audioInitialized = true; // Mark as initialized when play succeeds
+        console.log("Playing:", audios[i]);
+        return true;
+    }).catch(e => {
+        console.log("Play failed:", e.message);
+        
+        // If we get a "play() request interrupted" error, wait a bit and retry
+        if (e.name === 'AbortError' || e.message.includes('interrupted')) {
+            return new Promise(resolve => {
+                setTimeout(() => {
+                    audio.play().then(() => {
+                        audio.volume = maxVolume;
+                        audioInitialized = true;
+                        resolve(true);
+                    }).catch(e2 => {
+                        console.log("Retry failed:", e2.message);
+                        resolve(false);
+                    });
+                }, 300);
+            });
+        }
+        
+        return false;
+    });
 }
 
 /* ===== NEXT SONG FUNCTION ===== */
 function nextSong() {
-    index = (index + 1) % audios.length; // Move to next, loop back to 0
+    index = (index + 1) % audios.length;
     playSong(index);
 }
 
 /* ===== TIMEUPDATE SAFEGUARD ===== */
 let nextTriggered = false;
-let lastNextCallTime = 0; // Track when we last called nextSong
+let lastNextCallTime = 0;
 
 function safeNextSong() {
     const now = Date.now();
-    // Prevent multiple calls within 500ms
     if (now - lastNextCallTime > 500) {
         lastNextCallTime = now;
-        nextSong(); // THIS WAS MISSING!
+        nextSong();
     }
 }
 
 audio.addEventListener("timeupdate", () => {
-    // Only check if we have a valid duration
     if (audio.duration && audio.duration > 0) {
-        // More reliable check: when we're within 0.5s of the end AND playback has actually progressed
         if (!nextTriggered && audio.currentTime >= audio.duration - 0.5) {
             nextTriggered = true;
             safeNextSong();
@@ -63,87 +146,359 @@ audio.addEventListener("ended", () => {
     safeNextSong();
 });
 
-// Reset flag when seeking manually
 audio.addEventListener("seeking", () => {
     nextTriggered = false;
 });
 
-// Also reset when pausing
 audio.addEventListener("pause", () => {
     nextTriggered = false;
 });
-
-/* ===== CROSSFADE FUNCTIONS ===== */
-function fadeIn() {
-    audio.volume = 0;
-    const fadeInInterval = setInterval(() => {
-        if (audio.volume < maxVolume) {
-            audio.volume = Math.min(audio.volume + fadeStep, maxVolume);
-        } else {
-            clearInterval(fadeInInterval);
-        }
-    }, fadeInterval);
-}
-
-function fadeOut(callback) {
-    const fadeOutInterval = setInterval(() => {
-        if (audio.volume > fadeStep) {
-            audio.volume = Math.max(audio.volume - fadeStep, 0);
-        } else {
-            audio.volume = 0;
-            clearInterval(fadeOutInterval);
-            if (callback) callback();
-        }
-    }, fadeInterval);
-}
 
 // Optional: Add a manual next button for testing
 document.addEventListener('keydown', (e) => {
     if (e.key === 'n' || e.key === 'N') {
         nextSong();
     }
+    
+    if (e.key === ' ') {
+        e.preventDefault();
+        if (audio.paused) {
+            audio.play();
+        } else {
+            audio.pause();
+        }
+    }
 });
 
+// Add a play button for users who need it
+function addAudioControls() {
+    if (!document.getElementById('audio-controls')) {
+        const controls = document.createElement('div');
+        controls.id = 'audio-controls';
+        controls.innerHTML = `
+            <button id="play-btn" style="
+                position: fixed;
+                bottom: 20px;
+                right: 20px;
+                z-index: 1000;
+                padding: 10px 20px;
+                background: #667eea;
+                color: white;
+                border: none;
+                border-radius: 25px;
+                cursor: pointer;
+                font-size: 14px;
+                box-shadow: 0 4px 10px rgba(0,0,0,0.2);
+            ">▶️ Play Music</button>
+        `;
+        document.body.appendChild(controls);
+        
+        document.getElementById('play-btn').addEventListener('click', () => {
+            if (audio.paused) {
+                // Always try to play when button is clicked
+                audio.volume = maxVolume;
+                audio.play().then(() => {
+                    console.log("Music started via button");
+                    audioInitialized = true;
+                }).catch(e => {
+                    console.log("Button click failed, trying to play first song");
+                    playSong(index);
+                });
+            } else {
+                audio.pause();
+                document.getElementById('play-btn').textContent = '▶️ Play Music';
+            }
+        });
+        
+        // Update button text based on playback state
+        audio.addEventListener('play', () => {
+            const btn = document.getElementById('play-btn');
+            if (btn) btn.textContent = '⏸️ Pause Music';
+        });
+        
+        audio.addEventListener('pause', () => {
+            const btn = document.getElementById('play-btn');
+            if (btn) btn.textContent = '▶️ Play Music';
+        });
+    }
+}
+
+// Add controls immediately so user can manually start music
+setTimeout(addAudioControls, 1000);
+
+// Debug: Log audio state periodically
+setInterval(() => {
+    if (!audioInitialized) {
+        console.log("Audio not initialized yet. User interacted:", userHasInteracted, "Paused:", audio.paused);
+    }
+}, 5000);
+
+// Rest of your code continues below...
+
 /* ===== PUZZLE LOGIC ===== */
-const puzzle=document.getElementById("puzzle"); 
-let positions=[], first=null;
-function shuffle(arr){ return arr.sort(()=>Math.random()-0.5); }
+const puzzle = document.getElementById("puzzle"); 
+let positions = [], first = null;
+
+// Dynamic sizing based on device
+let PIECE_SIZE, PUZZLE_SIZE, GAP_SIZE;
+
+function calculateSizes() {
+    const viewportWidth = window.innerWidth;
+    const viewportHeight = window.innerHeight;
+    
+    if (viewportWidth <= 480) { // Mobile
+        PIECE_SIZE = Math.min(80, (viewportWidth - 60) / 3);
+        GAP_SIZE = 2;
+    } else if (viewportWidth <= 768) { // Tablet
+        PIECE_SIZE = Math.min(120, (viewportWidth - 80) / 3);
+        GAP_SIZE = 3;
+    } else if (viewportWidth <= 1024) { // Small desktop
+        PIECE_SIZE = Math.min(160, (viewportWidth - 100) / 3);
+        GAP_SIZE = 4;
+    } else { // Large desktop
+        PIECE_SIZE = Math.min(200, (viewportWidth - 120) / 3);
+        GAP_SIZE = 5;
+    }
+    
+    PUZZLE_SIZE = (PIECE_SIZE * 3) + (GAP_SIZE * 2);
+    
+    // Apply to puzzle container
+    if (puzzle) {
+        puzzle.style.width = `${PUZZLE_SIZE}px`;
+        puzzle.style.height = `${PUZZLE_SIZE}px`;
+        puzzle.style.gap = `${GAP_SIZE}px`;
+        puzzle.style.gridTemplateColumns = `repeat(3, ${PIECE_SIZE}px)`;
+        puzzle.style.gridTemplateRows = `repeat(3, ${PIECE_SIZE}px)`;
+    }
+}
+
+function shuffle(arr){ 
+    return arr.sort(() => Math.random() - 0.5); 
+}
 
 function initPuzzle(){
-    positions=shuffle([...Array(9).keys()]); 
-    puzzle.innerHTML="";
-    positions.forEach(pos=>{
-        const piece=document.createElement("div");
-        piece.className="piece";
-        piece.style.backgroundPosition=`${-(pos%3)*100}px ${-Math.floor(pos/3)*100}px`;
-        piece.dataset.pos=pos; 
-        piece.onclick=()=>swap(piece);
+    // Calculate sizes first
+    calculateSizes();
+    
+    positions = shuffle([...Array(9).keys()]); 
+    puzzle.innerHTML = "";
+    
+    positions.forEach(pos => {
+        const piece = document.createElement("div");
+        piece.className = "piece";
+        piece.style.backgroundPosition = `${-(pos % 3) * PIECE_SIZE}px ${-Math.floor(pos / 3) * PIECE_SIZE}px`;
+        piece.style.width = `${PIECE_SIZE}px`;
+        piece.style.height = `${PIECE_SIZE}px`;
+        piece.dataset.pos = pos; 
+        
+        // Touch support for mobile
+        piece.addEventListener('click', () => swap(piece));
+        piece.addEventListener('touchstart', (e) => {
+            e.preventDefault();
+            swap(piece);
+        }, { passive: false });
+        
         puzzle.appendChild(piece);
     });
 }
 
 function swap(piece){
-    if(!first){ first=piece; piece.style.opacity=.5; }
-    else{
-        const temp=first.style.backgroundPosition;
-        first.style.backgroundPosition=piece.style.backgroundPosition;
-        piece.style.backgroundPosition=temp;
-        first.style.opacity=1; first=null;
+    if(!first){ 
+        first = piece; 
+        piece.style.opacity = 0.5; 
+        piece.style.transform = "scale(0.95)";
+    } else {
+        // Swap positions with animation
+        const temp = first.style.backgroundPosition;
+        first.style.backgroundPosition = piece.style.backgroundPosition;
+        piece.style.backgroundPosition = temp;
+        
+        // Reset first piece
+        first.style.opacity = 1;
+        first.style.transform = "scale(1)";
+        first = null;
+        
         checkSolved();
     }
 }
 
 function checkSolved(){
-    const pieces=[...document.querySelectorAll(".piece")];
-    const solved=pieces.every((p,i)=>p.style.backgroundPosition===`${-(i%3)*100}px ${-Math.floor(i/3)*100}px`);
-    if(solved){setTimeout(()=>{stage1.classList.add("hidden"); initMemory(); stage2.classList.remove("hidden");},500);}
+    const pieces = [...document.querySelectorAll(".piece")];
+    const solved = pieces.every((p,i) => 
+        p.style.backgroundPosition === `${-(i % 3) * PIECE_SIZE}px ${-Math.floor(i / 3) * PIECE_SIZE}px`
+    );
+    
+    if(solved){
+        // Celebration with device-appropriate timing
+        pieces.forEach((p, i) => {
+            setTimeout(() => {
+                p.style.boxShadow = "0 0 20px gold";
+                p.style.transform = "scale(1.05)";
+            }, i * 80);
+        });
+        
+        setTimeout(() => {
+            stage1.classList.add("hidden");
+            initMemory();
+            stage2.classList.remove("hidden");
+        }, 1200);
+    }
 }
+
+// Add responsive CSS
+const style = document.createElement('style');
+style.textContent = `
+    #puzzle {
+        display: grid;
+        position: relative;
+        margin: 0 auto;
+        background: #f8f9fa;
+        border-radius: 12px;
+        padding: 8px;
+        box-shadow: 0 8px 30px rgba(0,0,0,0.15);
+        overflow: hidden;
+        transition: all 0.3s ease;
+        max-width: 95vw;
+        max-height: 95vh;
+        aspect-ratio: 1/1;
+    }
+    
+    .piece {
+        background-image: url('/image/Puzzle.png');
+        cursor: pointer;
+        border-radius: 8px;
+        transition: all 0.3s ease;
+        border: 2px solid white;
+        box-shadow: 0 4px 12px rgba(0,0,0,0.1);
+        user-select: none;
+        -webkit-tap-highlight-color: transparent;
+        touch-action: manipulation;
+        background-size: var(--puzzle-size, 600px) var(--puzzle-size, 600px);
+        background-repeat: no-repeat;
+    }
+    
+    .piece:hover {
+        transform: scale(1.02);
+        box-shadow: 0 6px 18px rgba(0,0,0,0.2);
+        z-index: 1;
+    }
+    
+    /* Touch device optimizations */
+    @media (hover: none) {
+        .piece:hover {
+            transform: none;
+        }
+        
+        .piece:active {
+            transform: scale(0.95);
+        }
+    }
+    
+    /* Mobile landscape */
+    @media (max-height: 500px) and (orientation: landscape) {
+        #puzzle {
+            max-height: 80vh;
+            margin: 10px auto;
+        }
+    }
+    
+    /* Very small phones */
+    @media (max-width: 350px) {
+        #puzzle {
+            padding: 4px;
+            border-radius: 8px;
+        }
+        
+        .piece {
+            border-radius: 5px;
+            border-width: 1px;
+        }
+    }
+    
+    /* Prevent zoom on double-tap */
+    .piece {
+        touch-action: manipulation;
+    }
+`;
+document.head.appendChild(style);
+
+// Handle window resize
+let resizeTimeout;
+window.addEventListener('resize', () => {
+    clearTimeout(resizeTimeout);
+    resizeTimeout = setTimeout(() => {
+        calculateSizes();
+        
+        // Update existing pieces if puzzle is active
+        const pieces = document.querySelectorAll('.piece');
+        if (pieces.length > 0) {
+            pieces.forEach((piece, i) => {
+                const pos = parseInt(piece.dataset.pos);
+                piece.style.backgroundPosition = `${-(pos % 3) * PIECE_SIZE}px ${-Math.floor(pos / 3) * PIECE_SIZE}px`;
+                piece.style.width = `${PIECE_SIZE}px`;
+                piece.style.height = `${PIECE_SIZE}px`;
+            });
+            
+            // Update puzzle background size
+            puzzle.style.setProperty('--puzzle-size', `${PUZZLE_SIZE}px`);
+        }
+    }, 250); // Debounce resize
+});
+
+// Initialize on page load
+document.addEventListener('DOMContentLoaded', () => {
+    calculateSizes();
+    puzzle.style.setProperty('--puzzle-size', `${PUZZLE_SIZE}px`);
+});
+
+// Optional: Add orientation change handling
+window.addEventListener('orientationchange', () => {
+    setTimeout(() => {
+        calculateSizes();
+        puzzle.style.setProperty('--puzzle-size', `${PUZZLE_SIZE}px`);
+        
+        // Re-check puzzle state
+        if (document.querySelectorAll('.piece').length > 0) {
+            checkSolved();
+        }
+    }, 300);
+});
+
 
 /* ===== MEMORY MATCH ===== */
 const emojis = ["🌙","🥭","📖","💖","🐧","🐧","🌙","🥭","📖","💖","🍫","🍫"];
 let memFirst = null, lock = false, matches = 0;
 
-// Add the missing shuffle function
+// Dynamic sizing variables
+let CARD_SIZE, GRID_GAP, FONT_SIZE;
+
+function calculateMemorySizes() {
+    const viewportWidth = window.innerWidth;
+    const viewportHeight = window.innerHeight;
+    
+    if (viewportWidth <= 480) { // Mobile
+        CARD_SIZE = Math.min(70, (viewportWidth - 80) / 4);
+        GRID_GAP = 6;
+        FONT_SIZE = Math.floor(CARD_SIZE * 0.5);
+    } else if (viewportWidth <= 768) { // Tablet
+        CARD_SIZE = Math.min(90, (viewportWidth - 100) / 4);
+        GRID_GAP = 8;
+        FONT_SIZE = Math.floor(CARD_SIZE * 0.6);
+    } else { // Desktop
+        CARD_SIZE = Math.min(100, (viewportWidth - 120) / 4);
+        GRID_GAP = 10;
+        FONT_SIZE = Math.floor(CARD_SIZE * 0.7);
+    }
+    
+    // Apply to memory grid if exists
+    const grid = document.getElementById("memory");
+    if (grid) {
+        grid.style.gap = `${GRID_GAP}px`;
+        grid.style.gridTemplateColumns = `repeat(4, ${CARD_SIZE}px)`;
+        grid.style.gridTemplateRows = `repeat(3, ${CARD_SIZE}px)`;
+    }
+}
+
 function shuffle(array) {
     const shuffled = [...array];
     for (let i = shuffled.length - 1; i > 0; i--) {
@@ -154,59 +509,61 @@ function shuffle(array) {
 }
 
 function initMemory(){
+    calculateMemorySizes();
     const grid = document.getElementById("memory"); 
     if (!grid) {
         return;
     }
     
     grid.innerHTML = "";
-    matches = 0; // Reset matches counter
-    memFirst = null; // Reset first card
-    lock = false; // Reset lock
+    matches = 0;
+    memFirst = null;
+    lock = false;
     
-    // Create shuffled cards
-    const shuffledEmojis = shuffle([...emojis]); // Create a copy before shuffling
+    const shuffledEmojis = shuffle([...emojis]);
     
     shuffledEmojis.forEach(e => {
         const card = document.createElement("div");
         card.className = "card"; 
         card.dataset.emoji = e; 
         card.innerHTML = "❓";
-        card.onclick = () => memFlip(card); 
+        card.style.width = `${CARD_SIZE}px`;
+        card.style.height = `${CARD_SIZE}px`;
+        card.style.fontSize = `${FONT_SIZE}px`;
+        
+        // Add touch support for mobile
+        card.addEventListener('click', () => memFlip(card));
+        card.addEventListener('touchstart', (e) => {
+            e.preventDefault();
+            memFlip(card);
+        }, { passive: false });
+        
         grid.appendChild(card);
     });
 }
 
 function memFlip(card){
-    if(lock || 
-       card === memFirst || 
-       card.classList.contains('matched')) {
-        return; // Prevent clicking matched cards or during lock
+    if(lock || card === memFirst || card.classList.contains('matched')) {
+        return;
     }
     
     card.innerHTML = card.dataset.emoji;
     card.classList.add('flipped');
 
     if(!memFirst){ 
-        // first card clicked
         memFirst = card; 
     } else {
-        // second card clicked
         lock = true;
 
         if(memFirst.dataset.emoji === card.dataset.emoji){
-            // MATCH 💖
             matches++;
 
-            // Mark cards as matched
             memFirst.classList.add("matched");
             card.classList.add("matched");
-            
-            // Add matched effect
             memFirst.classList.add("matched-effect");
             card.classList.add("matched-effect");
 
-            // Optional: floating emojis
+            // Floating emojis with responsive sizes
             if(memFirst.dataset.emoji === "💖") createIconFloat(3, "💖");
             if(memFirst.dataset.emoji === "🍫") createIconFloat(5, "🍫");
             if(memFirst.dataset.emoji === "📖") createIconFloat(5, "📖");
@@ -214,27 +571,22 @@ function memFlip(card){
             if(memFirst.dataset.emoji === "🥭") createIconFloat(4, "🥭");
             if(memFirst.dataset.emoji === "🐧") createIconFloat(3, "🐧");
 
-            // Reset for next pair
             memFirst = null;
             lock = false;
 
-            // Check if all pairs are matched (6 pairs total)
             if(matches === 6){ 
                 setTimeout(() => {
-                    // Make sure stage elements exist
                     const stage2 = document.getElementById("stage2");
                     const stage3 = document.getElementById("stage3");
                     
                     if (stage2 && stage3) {
                         stage2.classList.add("hidden");
                         stage3.classList.remove("hidden");
-                    } else {
                     }
                 }, 800);
             }
 
         } else {
-            // NOT A MATCH ❌ → flip back after short delay
             setTimeout(() => {
                 memFirst.innerHTML = "❓";
                 card.innerHTML = "❓";
@@ -251,16 +603,19 @@ function createIconFloat(num = 5, innerText = "🍫") {
     for(let i = 0; i < num; i++){
         const icon = document.createElement("div");
         icon.style.position = "fixed";
-        icon.style.bottom = "0px"; // Start from bottom
-        icon.style.left = Math.random() * (window.innerWidth - 50) + "px"; // Keep within view
-        icon.style.fontSize = (20 + Math.random() * 20) + "px";
+        icon.style.bottom = "0px";
+        icon.style.left = Math.random() * (window.innerWidth - 50) + "px";
+        
+        // Responsive font size for floating icons
+        const iconSize = Math.min(30, window.innerWidth * 0.05);
+        icon.style.fontSize = `${iconSize}px`;
+        
         icon.style.zIndex = 1000;
-        icon.style.pointerEvents = "none"; // So they don't interfere with clicks
+        icon.style.pointerEvents = "none";
         icon.innerText = innerText;
         icon.classList.add('floating-icon');
         document.body.appendChild(icon);
 
-        // Animate up
         const animTime = 2000 + Math.random() * 1000;
         const keyframes = [
             { 
@@ -278,61 +633,152 @@ function createIconFloat(num = 5, innerText = "🍫") {
             easing: "cubic-bezier(0.2, 0, 0.8, 1)" 
         });
 
-        // Remove after animation
         animation.onfinish = () => icon.remove();
     }
 }
 
-// Add CSS for better card handling
+// Add responsive CSS for memory game
 function addMemoryStyles() {
     if (!document.getElementById('memory-styles')) {
         const style = document.createElement('style');
         style.id = 'memory-styles';
         style.textContent = `
+            #memory {
+                display: grid;
+                margin: 0 auto;
+                justify-content: center;
+                transition: all 0.3s ease;
+                max-width: 95vw;
+            }
+            
             .card {
                 display: flex;
                 align-items: center;
                 justify-content: center;
                 cursor: pointer;
-                transition: transform 0.3s;
-                font-size: 2em;
+                transition: all 0.3s ease;
                 user-select: none;
+                border-radius: 10px;
+                background: linear-gradient(145deg, #ffffff, #e6e6e6);
+                box-shadow: 3px 3px 6px #d1d1d1, -3px -3px 6px #ffffff;
+                border: 2px solid transparent;
+                touch-action: manipulation;
+                -webkit-tap-highlight-color: transparent;
             }
+            
+            .card:hover {
+                transform: scale(1.05);
+                border-color: #667eea;
+                box-shadow: 4px 4px 10px #c1c1c1, -4px -4px 10px #ffffff;
+            }
+            
             .card.flipped {
                 transform: rotateY(180deg);
+                background: linear-gradient(145deg, #f0f0f0, #ffffff);
             }
+            
             .card.matched {
                 cursor: default;
                 opacity: 0.7;
+                background: linear-gradient(145deg, #d4edda, #c3e6cb);
+                transform: scale(0.95);
             }
+            
             .card.matched-effect {
-                animation: pulse 0.5s;
+                animation: pulse 0.5s ease-in-out;
             }
+            
             .floating-icon {
                 pointer-events: none !important;
             }
+            
             @keyframes pulse {
                 0% { transform: scale(1); }
-                50% { transform: scale(1.2); }
+                50% { transform: scale(1.15); }
                 100% { transform: scale(1); }
             }
-            #memory {
-                display: grid;
-                grid-template-columns: repeat(4, 1fr);
-                gap: 10px;
-                max-width: 500px;
-                margin: 0 auto;
+            
+            /* Mobile touch optimizations */
+            @media (hover: none) {
+                .card:hover {
+                    transform: none;
+                }
+                
+                .card:active {
+                    transform: scale(0.95);
+                }
+            }
+            
+            /* Landscape mode for mobile */
+            @media (max-height: 500px) and (orientation: landscape) {
+                #memory {
+                    margin: 5px auto;
+                    transform: scale(0.9);
+                }
+            }
+            
+            /* Very small phones */
+            @media (max-width: 350px) {
+                #memory {
+                    gap: 4px !important;
+                }
+                
+                .card {
+                    border-radius: 6px;
+                    border-width: 1px;
+                }
+            }
+            
+            /* Large screens */
+            @media (min-width: 1200px) {
+                #memory {
+                    max-width: 600px;
+                }
             }
         `;
         document.head.appendChild(style);
     }
 }
 
-// Initialize when page loads
+// Handle window resize
+let memoryResizeTimeout;
+window.addEventListener('resize', () => {
+    clearTimeout(memoryResizeTimeout);
+    memoryResizeTimeout = setTimeout(() => {
+        calculateMemorySizes();
+        
+        // Update existing cards if game is active
+        const cards = document.querySelectorAll('#memory .card');
+        if (cards.length > 0) {
+            cards.forEach(card => {
+                card.style.width = `${CARD_SIZE}px`;
+                card.style.height = `${CARD_SIZE}px`;
+                card.style.fontSize = `${FONT_SIZE}px`;
+            });
+        }
+    }, 250);
+});
+
+// Orientation change handling
+window.addEventListener('orientationchange', () => {
+    setTimeout(() => {
+        calculateMemorySizes();
+        
+        const cards = document.querySelectorAll('#memory .card');
+        if (cards.length > 0) {
+            cards.forEach(card => {
+                card.style.width = `${CARD_SIZE}px`;
+                card.style.height = `${CARD_SIZE}px`;
+                card.style.fontSize = `${FONT_SIZE}px`;
+            });
+        }
+    }, 300);
+});
+
+// Initialize on page load
 document.addEventListener('DOMContentLoaded', () => {
     addMemoryStyles();
-    // Don't auto-init, wait for button click or manual call
-    // initMemory(); // Call this when you want to start the game
+    calculateMemorySizes();
 });
 
 /* ===== CHOICE GAME ===== */
@@ -504,46 +950,224 @@ document.addEventListener('keydown', (e) => {
 function correct(){ stage3.classList.add("hidden"); stage4.classList.remove("hidden"); }
 
 /* ===== BOOKS CATCH ===== */
-let bookScore=0;
-const bookArea=document.getElementById("bookArea");
+let bookScore = 0;
+const bookArea = document.getElementById("bookArea");
 
-function dropBook(){
-    if(stage4.classList.contains("hidden")) return;
-    const book=document.createElement("div");
-    book.innerHTML="📚";
-    book.style.position="absolute";
-    book.style.left=Math.random()*(bookArea.clientWidth-40)+"px";
-    book.style.top="0px";
-    book.style.fontSize="36px";
-    book.style.cursor="pointer";
+// Responsive settings
+let BOOK_SIZE, BOOK_SPEED, DROP_INTERVAL;
+
+function calculateResponsiveSettings() {
+    const width = window.innerWidth;
+    
+    if (width <= 480) { // Mobile phones
+        BOOK_SIZE = 30;
+        BOOK_SPEED = 4;
+        DROP_INTERVAL = 1000; // Slower on mobile
+    } else if (width <= 768) { // Tablets
+        BOOK_SIZE = 60;
+        BOOK_SPEED = 5;
+        DROP_INTERVAL = 900;
+    } else { // Desktop
+        BOOK_SIZE = 80;
+        BOOK_SPEED = 5;
+        DROP_INTERVAL = 800;
+    }
+}
+
+function dropBook() {
+    if (stage4.classList.contains("hidden")) return;
+    
+    // Calculate responsive settings
+    calculateResponsiveSettings();
+    
+    const book = document.createElement("div");
+    book.innerHTML = "📚";
+    
+    // Responsive positioning - make sure book stays in bounds
+    const maxLeft = Math.max(0, bookArea.clientWidth - BOOK_SIZE);
+    const leftPos = Math.random() * maxLeft;
+    
+    book.style.cssText = `
+        position: absolute;
+        left: ${leftPos}px;
+        top: 0px;
+        font-size: ${BOOK_SIZE}px;
+        cursor: pointer;
+        width: ${BOOK_SIZE}px;
+        height: ${BOOK_SIZE}px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        user-select: none;
+        -webkit-tap-highlight-color: transparent;
+        touch-action: manipulation;
+        z-index: 10;
+        will-change: transform, top;
+    `;
+    
+    // Add both click and touch support
+    book.addEventListener('click', catchBook);
+    book.addEventListener('touchstart', function(e) {
+        e.preventDefault();
+        catchBook.call(this);
+    }, { passive: false });
+    
     bookArea.appendChild(book);
 
-    book.onclick=()=>{
+    let y = 0;
+    const fall = setInterval(() => {
+        if (!book.parentNode || stage4.classList.contains("hidden")) {
+            clearInterval(fall);
+            if (book.parentNode) book.remove();
+            return;
+        }
+        
+        y += BOOK_SPEED;
+        book.style.top = y + "px";
+        
+        // Check if book reached bottom (responsive check)
+        if (y >= bookArea.clientHeight - BOOK_SIZE) { 
+            book.remove(); 
+            clearInterval(fall); 
+        }
+    }, 30);
+    
+    function catchBook() {
+        // Prevent double catching
+        if (this._caught) return;
+        this._caught = true;
+        
+        clearInterval(fall);
+        
         bookScore++;
-        document.getElementById("score").innerText=`${bookScore} / 20`;
-        book.remove();
+        const scoreElement = document.getElementById("score");
+        if (scoreElement) {
+            scoreElement.innerText = `${bookScore} / 20`;
+            // Add score animation
+            scoreElement.style.transform = 'scale(1.2)';
+            setTimeout(() => {
+                scoreElement.style.transform = 'scale(1)';
+            }, 300);
+        }
+        
+        // Catch animation
+        this.style.transform = 'scale(1.3) rotate(15deg)';
+        this.style.opacity = '0.7';
+        this.style.transition = 'all 0.3s ease-out';
+        
+        // Remove after animation
+        setTimeout(() => {
+            if (this.parentNode) this.remove();
+        }, 300);
 
+        // Vibration feedback
         if (navigator.vibrate) {
-            navigator.vibrate(30);
+            navigator.vibrate(20);
         }
 
-        createHearts(2);
-        if(bookScore>=20){
+        // Create floating hearts
+        if (typeof createHearts === 'function') {
+            createHearts(2);
+        }
+        
+        // Check win condition
+        if (bookScore >= 20) {
             clearInterval(bookInterval);
-            stage4.classList.add("hidden");
-            stage5.classList.remove("hidden");
+            
+            // Victory celebration with more hearts
+            if (typeof createHearts === 'function') {
+                createHearts(10);
+            }
+            
+            setTimeout(() => {
+                if (stage4 && !stage4.classList.contains("hidden")) {
+                    stage4.classList.add("hidden");
+                    if (stage5) {
+                        stage5.classList.remove("hidden");
+                    }
+                }
+            }, 1000);
         }
-    };
-
-    let y=0;
-    const fall=setInterval(()=>{
-        y+=5;
-        book.style.top=y+"px";
-        if(y>=bookArea.clientHeight-40){ book.remove(); clearInterval(fall); }
-    },30);
+    }
 }
-let bookInterval = setInterval(dropBook,800);
 
+// Initialize responsive settings
+calculateResponsiveSettings();
+
+// Update settings on window resize
+let resizeTimer;
+window.addEventListener('resize', () => {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => {
+        calculateResponsiveSettings();
+    }, 250);
+});
+
+// Start the game interval
+let bookInterval = setInterval(dropBook, DROP_INTERVAL);
+
+// Add responsive CSS for book area
+const bookAreaStyle = document.createElement('style');
+bookAreaStyle.textContent = `
+    #bookArea {
+        position: relative;
+        width: 100%;
+        height: 500px;
+        overflow: hidden;
+        border-radius: 12px;
+        margin: 20px auto;
+        touch-action: none;
+    }
+    
+    /* Responsive adjustments */
+    @media (max-width: 768px) {
+        #bookArea {
+            height: 300px;
+            margin: 15px auto;
+        }
+    }
+    
+    @media (max-width: 480px) {
+        #bookArea {
+            height: 250px;
+            margin: 10px auto;
+            border-width: 2px;
+        }
+        
+        #score {
+            font-size: 1.5em !important;
+            padding: 8px 16px !important;
+        }
+    }
+    
+    @media (max-height: 600px) {
+        #bookArea {
+            height: 200px;
+        }
+    }
+    
+    /* Landscape mode for mobile */
+    @media (orientation: landscape) and (max-height: 500px) {
+        #bookArea {
+            height: 150px;
+        }
+    }
+    
+    /* Score display styling */
+    #score {
+        display: inline-block;
+        padding: 10px 20px;
+        background: linear-gradient(135deg, #667eea, #764ba2);
+        color: white;
+        border-radius: 25px;
+        font-weight: bold;
+        font-size: 1.8em;
+        margin: 10px 0;
+        transition: transform 0.3s;
+        box-shadow: 0 4px 15px rgba(102, 126, 234, 0.3);
+    }
+`;
+document.head.appendChild(bookAreaStyle);
 
 /* ===== FLOATING HEARTS ===== */
 const maxHearts=50;
@@ -579,7 +1203,9 @@ function yes(){
     document.getElementById("yesPopup").classList.remove("hidden");
 }
 
-function closePopup(){ document.getElementById("yesPopup").classList.add("hidden"); }
+function closePopup(){ 
+    document.getElementById("yesPopup").classList.add("hidden");
+}
 
 /* ===== GUIDE DRAG ===== */
 const guide = document.getElementById("guide");
